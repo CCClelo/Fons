@@ -59,7 +59,7 @@ async fn main() -> anyhow::Result<()> {
         },
     );
 
-    println!("fons M1 · 输入内容开始对话,exit 退出");
+    println!("fons · 输入内容开始对话,exit 退出");
     let stdin = std::io::stdin();
     loop {
         print!("> ");

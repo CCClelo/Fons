@@ -22,7 +22,7 @@ fons-tools = { path = "crates/tools" }
 fons-session = { path = "crates/session" }
 fons-engine = { path = "crates/engine" }
 
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util", "time", "process", "fs"] }
 tokio-util = "0.7"
 async-trait = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -33,3 +33,6 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive", "env"] }
+regex = "1"
+ignore = "0.4"
+futures = "0.3"

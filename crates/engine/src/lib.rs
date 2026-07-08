@@ -105,31 +105,68 @@ impl Agent {
                 return Ok(text);
             }
 
-            // 工具执行(M1 顺序执行;M2 起只读工具并发)。
+            // 工具执行:全部只读则并发(结果按原顺序回填),否则顺序执行。
             // 错误也是结果:回填 is_error 让模型自行纠偏,循环不中断。
+            let all_read_only = tool_uses
+                .iter()
+                .all(|(_, name, _)| self.tools.get(name).is_some_and(|t| t.read_only()));
+
             let mut results = Vec::with_capacity(tool_uses.len());
-            for (id, name, input) in tool_uses {
-                on_event(AgentEvent::ToolStarted {
-                    id: id.clone(),
-                    name: name.clone(),
+            if all_read_only && tool_uses.len() > 1 {
+                for (id, name, _) in &tool_uses {
+                    on_event(AgentEvent::ToolStarted {
+                        id: id.clone(),
+                        name: name.clone(),
+                    });
+                }
+                let futs = tool_uses.iter().map(|(_, name, input)| {
+                    // all_read_only 已保证注册表命中
+                    let tool = self.tools.get(name).unwrap().clone();
+                    let input = input.clone();
+                    async move {
+                        match tool.invoke(input).await {
+                            Ok(out) => (out, false),
+                            Err(e) => (e.to_string(), true),
+                        }
+                    }
                 });
-                let (content, is_error) = match self.tools.get(&name) {
-                    Some(tool) => match tool.invoke(input).await {
-                        Ok(out) => (out, false),
-                        Err(e) => (e.to_string(), true),
-                    },
-                    None => (format!("未知工具: {name}"), true),
-                };
-                on_event(AgentEvent::ToolFinished {
-                    id: id.clone(),
-                    name,
-                    is_error,
-                });
-                results.push(ContentBlock::ToolResult {
-                    tool_use_id: id,
-                    content,
-                    is_error,
-                });
+                let outputs = futures::future::join_all(futs).await;
+                for ((id, name, _), (content, is_error)) in tool_uses.into_iter().zip(outputs) {
+                    on_event(AgentEvent::ToolFinished {
+                        id: id.clone(),
+                        name,
+                        is_error,
+                    });
+                    results.push(ContentBlock::ToolResult {
+                        tool_use_id: id,
+                        content,
+                        is_error,
+                    });
+                }
+            } else {
+                for (id, name, input) in tool_uses {
+                    on_event(AgentEvent::ToolStarted {
+                        id: id.clone(),
+                        name: name.clone(),
+                    });
+                    let (content, is_error) = match self.tools.get(&name) {
+                        Some(tool) => match tool.invoke(input).await {
+                            Ok(out) => (out, false),
+                            Err(e) => (e.to_string(), true),
+                        },
+                        None => (format!("未知工具: {name}"), true),
+                    };
+                    on_event(AgentEvent::ToolFinished {
+                        id: id.clone(),
+                        name,
+                        is_error,
+                    });
+                    results.push(ContentBlock::ToolResult {
+                        tool_use_id: id,
+                        content,
+                        is_error,
+                    });
+                }
             }
             self.history.push(Message {
                 role: Role::User,
