@@ -6,6 +6,7 @@ members = [
     "crates/tools",
     "crates/session",
     "crates/engine",
+    "crates/bridge",
     "crates/cli",
 ]
 
@@ -21,6 +22,7 @@ fons-providers = { path = "crates/providers" }
 fons-tools = { path = "crates/tools" }
 fons-session = { path = "crates/session" }
 fons-engine = { path = "crates/engine" }
+fons-bridge = { path = "crates/bridge" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util", "time", "process", "fs"] }
 tokio-util = "0.7"
@@ -37,3 +39,4 @@ regex = "1"
 ignore = "0.4"
 futures = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
+flume = "0.11"
