@@ -1,0 +1,19 @@
+[package]
+name = "fons-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fons"
+path = "src/main.rs"
+
+[dependencies]
+fons-core = { workspace = true }
+fons-engine = { workspace = true }
+fons-providers = { workspace = true }
+fons-tools = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+tracing-subscriber = { workspace = true }

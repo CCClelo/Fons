@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/providers",
+    "crates/tools",
+    "crates/session",
+    "crates/engine",
+    "crates/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+# 统一依赖版本:成员 crate 一律 `dep.workspace = true` 引用,避免版本漂移
+[workspace.dependencies]
+fons-core = { path = "crates/core" }
+fons-providers = { path = "crates/providers" }
+fons-tools = { path = "crates/tools" }
+fons-session = { path = "crates/session" }
+fons-engine = { path = "crates/engine" }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util", "time"] }
+tokio-util = "0.7"
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive", "env"] }
