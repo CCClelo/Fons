@@ -144,7 +144,7 @@ impl Provider for OpenAiCompatProvider {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             tools: true,
-            streaming: false,
+            streaming: true,
         }
     }
 
@@ -225,6 +225,140 @@ impl Provider for OpenAiCompatProvider {
                 output_tokens: u.completion_tokens,
             })
             .unwrap_or_default();
+        Ok(ChatResponse {
+            message: Message {
+                role: Role::Assistant,
+                content,
+            },
+            stop_reason,
+            usage,
+        })
+    }
+
+    /// SSE 流式:delta.content 实时下发;tool_calls 按 index 累积 arguments,
+    /// 流结束后统一定型。usage 依赖 stream_options.include_usage(部分中转
+    /// 不回,缺省为 0,不影响正确性)。
+    async fn chat_stream(
+        &self,
+        req: ChatRequest,
+        delta_tx: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> Result<ChatResponse, ProviderError> {
+        use futures::StreamExt;
+
+        let tools: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t: &ToolSpec| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.input_schema,
+                    },
+                })
+            })
+            .collect();
+        let mut body = json!({
+            "model": req.model,
+            "max_tokens": req.max_tokens,
+            "messages": Self::to_wire_messages(req.system.as_deref(), &req.messages),
+            "stream": true,
+            "stream_options": {"include_usage": true},
+        });
+        if !tools.is_empty() {
+            body["tools"] = Value::Array(tools);
+        }
+
+        let resp = self
+            .client
+            .post(format!("{}/v1/chat/completions", self.base_url))
+            .bearer_auth(&self.api_key)
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await?;
+            return Err(ProviderError::Api {
+                status: status.as_u16(),
+                body: text,
+            });
+        }
+
+        let mut text_acc = String::new();
+        // (id, name, arguments 累积) 按 tool_calls index 组装
+        let mut calls: Vec<(String, String, String)> = Vec::new();
+        let mut finish_reason: Option<String> = None;
+        let mut usage = Usage::default();
+        let mut framer = crate::provider::SseFramer::new();
+        let mut stream = resp.bytes_stream();
+
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            for data in framer.feed(&String::from_utf8_lossy(&chunk)) {
+                if data == "[DONE]" {
+                    continue;
+                }
+                let Ok(ev) = serde_json::from_str::<Value>(&data) else {
+                    continue;
+                };
+                if let Some(u) = ev.get("usage").filter(|u| !u.is_null()) {
+                    usage.input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
+                    usage.output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
+                }
+                let Some(choice) = ev["choices"].get(0) else {
+                    continue;
+                };
+                if let Some(fr) = choice["finish_reason"].as_str() {
+                    finish_reason = Some(fr.to_string());
+                }
+                let delta = &choice["delta"];
+                if let Some(t) = delta["content"].as_str() {
+                    if !t.is_empty() {
+                        text_acc.push_str(t);
+                        let _ = delta_tx.send(t.to_string());
+                    }
+                }
+                if let Some(tcs) = delta["tool_calls"].as_array() {
+                    for tc in tcs {
+                        let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                        while calls.len() <= idx {
+                            calls.push((String::new(), String::new(), String::new()));
+                        }
+                        if let Some(id) = tc["id"].as_str() {
+                            calls[idx].0 = id.to_string();
+                        }
+                        if let Some(name) = tc["function"]["name"].as_str() {
+                            calls[idx].1.push_str(name);
+                        }
+                        if let Some(args) = tc["function"]["arguments"].as_str() {
+                            calls[idx].2.push_str(args);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut content = Vec::new();
+        if !text_acc.is_empty() {
+            content.push(ContentBlock::Text { text: text_acc });
+        }
+        for (id, name, args) in calls {
+            let input: Value = serde_json::from_str(&args).unwrap_or_else(|_| json!({}));
+            content.push(ContentBlock::ToolUse { id, name, input });
+        }
+        let has_tools = content
+            .iter()
+            .any(|b| matches!(b, ContentBlock::ToolUse { .. }));
+        let stop_reason = match finish_reason.as_deref() {
+            Some("tool_calls") | Some("function_call") => StopReason::ToolUse,
+            Some("stop") => StopReason::EndTurn,
+            Some("length") => StopReason::MaxTokens,
+            // 个别中转不回 finish_reason:有工具调用按 ToolUse 处理
+            _ if has_tools => StopReason::ToolUse,
+            _ => StopReason::Other,
+        };
         Ok(ChatResponse {
             message: Message {
                 role: Role::Assistant,

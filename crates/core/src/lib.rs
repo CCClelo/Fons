@@ -7,8 +7,10 @@
 
 pub mod event;
 pub mod message;
+pub mod sink;
 pub mod tool;
 
 pub use event::AgentEvent;
 pub use message::{ContentBlock, Message, Role, StopReason, Usage};
+pub use sink::HistorySink;
 pub use tool::ToolSpec;
